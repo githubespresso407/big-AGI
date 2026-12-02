@@ -1,151 +1,139 @@
 // Origin: https://github.com/enricoros/big-AGI/issues/1114
-// Client-side orchestration to resolve Gemini/Vertex AI grounding redirect links inside message fragments.
+// Resolves Gemini/Vertex AI grounding redirect links through the server, the only side that can read the redirects (the
+// host sends no CORS headers), and rewrites them in place in text parts and citations.
 
+import type { MaybePromise } from '~/common/types/useful.types';
 import { apiAsync } from '~/common/util/trpc.client';
+import { delayOrAbort } from '~/common/util/abortUtils';
 
-import type { DMessageFragment, DMessageFragmentId } from '~/common/stores/chat/chat.fragments';
-import { getVndGeminiVertexLinks } from '~/common/stores/store-ai';
-import { isTextContentFragment, isVoidAnnotationsFragment } from '~/common/stores/chat/chat.fragments';
+import { createPlaceholderVoidFragment, DMessageFragment, DMessageVoidFragment, isTextContentFragment, isVoidAnnotationsFragment, updateFragmentWithEditedText } from '~/common/stores/chat/chat.fragments';
 
+import type { VertexLinkResolution, VertexLinkUnresolved } from './vertexai.types';
 import { VERTEX_GROUNDING_REDIRECT_PREFIX, VERTEX_GROUNDING_REDIRECT_REGEX } from './vertexai.types';
 
 
-// configuration
-const MAX_URLS_PER_CALL = 64; // mirrors the server-side input limit
-const DEFAULT_TIMEOUT_MS = 5000; // generation pipelines (chat, Beam) are never blocked longer than this
+// configuration: the vendor answers a link in about 0.2s; what fails is the way there and back (a dropped server fetch, an
+// answer reaching the browser past the call cutoff), and both clear on a later round
+const MAX_URLS_PER_CALL = 16; // a quarter of the server limit: more calls in parallel, shorter connection queue per call
+const SERVER_DEADLINE_MS = 2000; // the server answers by then, 'unknown' for the links still waiting
+const CALL_CUTOFF_MS = 8000; // a call without an answer by then is lost; in production a burst's answer took 4.2s from arrival
+const RETRY_DELAYS_MS = [1000, 5000]; // before each round for the links still unknown, the last one repeating
+const RESOLVE_BUDGET_MS = 60_000; // no round starts that could end later: one round trip when all answer (#1270)
+
+const _sessionDestinations = new Map<string, string>(); // shared by the live tooltips, the completion pass and the chip
 
 
-export interface VertexLinksResolution {
-  /** Same array shape as the input; changed fragments are new objects with the same fId. */
-  newFragments: DMessageFragment[];
-  /** Only the fragments that changed, for per-fragment store replacement. */
-  changedFragments: { fragmentId: DMessageFragmentId; newFragment: DMessageFragment }[];
-}
-
-/**
- * Outcome of a resolve attempt. 'unresolved' (links present, but the redirect host no longer 302s -
- * typically because the links have aged out; confirmed to expire within ~8-58 days) is deliberately
- * distinct from 'failed' (the resolve request itself errored/timed out - transient, worth a retry).
- */
-export type VertexLinksOutcome =
-  | { status: 'resolved'; resolution: VertexLinksResolution }
-  | { status: 'none' }        // no redirect links present in the fragments
-  | { status: 'unresolved' }  // links present, but none could be resolved (likely expired)
-  | { status: 'failed' };     // resolve request failed or timed out (transient)
-
-
-/** Counts the unique unresolved redirect links in a message's fragments (text parts + citation annotations). */
-export function vertexLinksCountInFragments(fragments: readonly DMessageFragment[]): number {
-  return _collectRedirectUrls(fragments).size;
-}
-
-
-/**
- * Policy-gated auto-resolution for the generation pipelines (chat, Beam rays, Beam merges, reattach):
- * no-op unless the 'Vertex AI Links' policy is 'resolve'.
- * Returns the rewritten fragments array, or null to keep the originals.
- */
-export async function vertexLinksAutoResolveFragments<TFragment extends DMessageFragment>(fragments: readonly TFragment[]): Promise<TFragment[] | null> {
-  if (getVndGeminiVertexLinks() !== 'resolve') return null;
-  const outcome = await vertexLinksResolveFragments(fragments);
-  // cast: the rewrite preserves each fragment's kind, only URL strings change
-  return outcome.status === 'resolved' ? outcome.resolution.newFragments as TFragment[] : null;
-}
-
-
-/**
- * Resolves all Vertex AI grounding redirect links found in the given fragments, rewriting both
- * in-text markdown links and citation annotation URLs to their real destinations.
- *
- * Never throws. Reports its outcome via the discriminated VertexLinksOutcome - on anything other
- * than 'resolved' the caller proceeds with the original fragments (links that fail stay as-is and
- * remain detectable). Idempotent by construction: resolved links no longer match the redirect pattern.
- */
-export async function vertexLinksResolveFragments(fragments: readonly DMessageFragment[], timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<VertexLinksOutcome> {
-
-  const redirectUrls = Array.from(_collectRedirectUrls(fragments));
-  if (!redirectUrls.length) return { status: 'none' };
-
-  const resolvedMap = await vertexLinksResolveUrls(redirectUrls, timeoutMs);
-  if (!resolvedMap) return { status: 'failed' };
-  // links present but none came back resolved: the redirect host no longer 302s, typically expiry
-  if (!resolvedMap.size) return { status: 'unresolved' };
-
-  // rewrite the fragments - new objects (same fId) only where something changed
-  const changedFragments: VertexLinksResolution['changedFragments'] = [];
-  const newFragments = fragments.map((fragment): DMessageFragment => {
-
-    // in-text markdown links: swap each redirect URL for its destination, leaving labels and the rest of the text intact
-    if (isTextContentFragment(fragment)) {
-      const newText = fragment.part.text.replace(VERTEX_GROUNDING_REDIRECT_REGEX, (url) => resolvedMap.get(url) || url);
-      if (newText === fragment.part.text) return fragment;
-      const newFragment: DMessageFragment = { ...fragment, part: { ...fragment.part, text: newText } };
-      changedFragments.push({ fragmentId: fragment.fId, newFragment });
-      return newFragment;
-    }
-
-    // citation annotations: swap the url, keep title/refNumber/ranges
-    if (isVoidAnnotationsFragment(fragment)) {
-      let anyChanged = false;
-      const annotations = fragment.part.annotations.map(annotation => {
-        const resolved = resolvedMap.get(annotation.url);
-        if (!resolved) return annotation;
-        anyChanged = true;
-        return { ...annotation, url: resolved };
-      });
-      if (!anyChanged) return fragment;
-      const newFragment: DMessageFragment = { ...fragment, part: { ...fragment.part, annotations } };
-      changedFragments.push({ fragmentId: fragment.fId, newFragment });
-      return newFragment;
-    }
-
-    return fragment;
-  });
-
-  return { status: 'resolved', resolution: { newFragments, changedFragments } };
-}
-
-
-/** Shared by saved-message resolution and live status displays. Null means the request failed; an empty map means no links resolved. */
-export async function vertexLinksResolveUrls(redirectUrls: readonly string[], timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<Map<string, string> | null> {
-  // The redirect host sends no CORS headers, so the browser cannot read the redirects itself.
-  const resolvedMap = new Map<string, string>();
-  const timeoutController = new AbortController();
-  const timeout = setTimeout(() => timeoutController.abort(), timeoutMs);
-  try {
-    const chunks: string[][] = [];
-    for (let i = 0; i < redirectUrls.length; i += MAX_URLS_PER_CALL)
-      chunks.push(redirectUrls.slice(i, i + MAX_URLS_PER_CALL));
-    const responses = await Promise.all(chunks.map(urls =>
-      apiAsync.googleSearch.resolveGroundingRedirects.mutate({ urls }, { signal: timeoutController.signal }),
-    ));
-    for (const { resolutions } of responses)
-      for (const { url, resolved } of resolutions)
-        if (resolved)
-          resolvedMap.set(url, resolved);
-    return resolvedMap;
-  } catch (error) {
-    console.warn('[DEV] vertexLinksResolveUrls: resolution failed', { error });
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-
-function _collectRedirectUrls(fragments: readonly DMessageFragment[]): Set<string> {
+/** Unique redirect links in text parts and citations. */
+export function vertexLinksInFragments(fragments: readonly DMessageFragment[]) {
   const urls = new Set<string>();
   for (const fragment of fragments) {
     if (isTextContentFragment(fragment)) {
-      // fast-path the common (no-link) case: a literal substring check before the regex walk
-      if (!fragment.part.text.includes('vertexaisearch')) continue;
-      for (const match of fragment.part.text.matchAll(VERTEX_GROUNDING_REDIRECT_REGEX))
-        urls.add(match[0]);
+      for (const [url] of fragment.part.text.matchAll(VERTEX_GROUNDING_REDIRECT_REGEX))
+        urls.add(url);
     } else if (isVoidAnnotationsFragment(fragment)) {
-      for (const annotation of fragment.part.annotations)
-        if (annotation.url.startsWith(VERTEX_GROUNDING_REDIRECT_PREFIX))
-          urls.add(annotation.url);
+      for (const { url } of fragment.part.annotations)
+        if (url.startsWith(VERTEX_GROUNDING_REDIRECT_PREFIX))
+          urls.add(url);
     }
   }
   return urls;
+}
+
+/**
+ * Resolves the redirect links of the fragments and returns the fragments it rewrote, under their fIds. Rewritten text loses
+ * its vendor state, as an edit does: signatures cover the original. A rewritten citation keeps its redirect in vndGemVertexUrl.
+ * Idempotent: a rewritten link no longer matches; a link that fails stays as it was, for the chip to retry.
+ * While links are retried, onProgress gets a placeholder to show after the fragments: one fId across rounds, the count updated.
+ */
+export async function vertexLinksResolveFragments(fragments: readonly DMessageFragment[], signal?: AbortSignal, onProgress?: (placeholder: DMessageVoidFragment) => MaybePromise<void>) {
+  let placeholder: DMessageVoidFragment | undefined;
+  const onRetry = onProgress && ((pendingCount: number) => {
+    const next = createPlaceholderVoidFragment(`Resolving ${pendingCount} Vertex AI link${pendingCount !== 1 ? 's' : ''}...`);
+    return onProgress(placeholder = placeholder ? { ...next, fId: placeholder.fId } : next);
+  });
+  const { destinations, unresolved } = await vertexLinksResolveUrls(vertexLinksInFragments(fragments), signal, onRetry);
+  const rewritten = !destinations.size ? [] : fragments.flatMap(fragment => _rewriteFragment(fragment, destinations) ?? []);
+  return { rewritten, unresolved };
+}
+
+/**
+ * Resolves redirect links in rounds, each asking again for the links still unknown, for up to a minute. Throws only what onRetry
+ * throws; logs why links stay unresolved. onRetry is awaited before each retry round with the count still unknown: never called
+ * when the first round answers every link.
+ */
+export async function vertexLinksResolveUrls(urls: Iterable<string>, signal?: AbortSignal, onRetry?: (pendingCount: number) => MaybePromise<void>) {
+  const destinations = new Map<string, string>();
+  const unresolved = new Map<string, VertexLinkUnresolved>();
+  for (const url of urls) {
+    const destination = _sessionDestinations.get(url);
+    if (destination) destinations.set(url, destination);
+    else unresolved.set(url, { url, outcome: 'unknown', reason: 'not asked' });
+  }
+
+  const startMs = Date.now();
+  for (let round = 0; ; round++) {
+    const pending = [...unresolved.values()].filter(({ outcome }) => outcome === 'unknown').map(({ url }) => url);
+    const delayMs = !round ? 0 : RETRY_DELAYS_MS[Math.min(round, RETRY_DELAYS_MS.length) - 1];
+    if (!pending.length || Date.now() - startMs + delayMs + CALL_CUTOFF_MS > RESOLVE_BUDGET_MS) break;
+    if (round && !signal?.aborted) await onRetry?.(pending.length);
+    if (await delayOrAbort(delayMs, signal) === 'aborted') break;
+    for (const answer of await _askServer(pending, signal)) {
+      if (answer.outcome !== 'resolved') {
+        unresolved.set(answer.url, answer);
+        continue;
+      }
+      destinations.set(answer.url, answer.resolved);
+      _sessionDestinations.set(answer.url, answer.resolved);
+      unresolved.delete(answer.url);
+    }
+  }
+
+  if (unresolved.size && !signal?.aborted)
+    console.warn(`[Vertex AI links] ${unresolved.size} of ${destinations.size + unresolved.size} unresolved:`, [...unresolved.values()]);
+  return { destinations, unresolved };
+}
+
+
+function _rewriteFragment(fragment: DMessageFragment, destinations: ReadonlyMap<string, string>) {
+  if (isTextContentFragment(fragment)) {
+    const text = fragment.part.text.replace(VERTEX_GROUNDING_REDIRECT_REGEX, url => destinations.get(url) ?? url);
+    return text === fragment.part.text ? null : updateFragmentWithEditedText(fragment, text);
+  }
+  if (isVoidAnnotationsFragment(fragment) && fragment.part.annotations.some(({ url }) => destinations.has(url)))
+    return {
+      ...fragment,
+      part: {
+        ...fragment.part,
+        annotations: fragment.part.annotations.map(citation => {
+          const destination = destinations.get(citation.url);
+          return !destination ? citation : { ...citation, url: destination, vndGemVertexUrl: citation.url };
+        }),
+      },
+    };
+  return null;
+}
+
+/** Asks in parallel chunks under one cutoff. Every url gets an answer: a failed call answers 'unknown' for its chunk, with why. */
+async function _askServer(urls: string[], signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, CALL_CUTOFF_MS);
+  signal?.addEventListener('abort', abort);
+  try {
+    const chunks: string[][] = [];
+    for (let i = 0; i < urls.length; i += MAX_URLS_PER_CALL)
+      chunks.push(urls.slice(i, i + MAX_URLS_PER_CALL));
+    const answers = await Promise.all(chunks.map(chunk =>
+      apiAsync.googleSearch.resolveGroundingRedirects.mutate({ urls: chunk, deadlineMs: SERVER_DEADLINE_MS }, { signal: controller.signal })
+        .then(({ resolutions }) => resolutions)
+        .catch((error): VertexLinkResolution[] => chunk.map(url => ({
+          url, outcome: 'unknown',
+          reason: signal?.aborted ? 'aborted' : controller.signal.aborted ? 'no answer in time' : `call failed: ${error}`,
+        }))),
+    ));
+    return answers.flat();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
 }

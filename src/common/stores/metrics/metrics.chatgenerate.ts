@@ -36,8 +36,8 @@ type MetricsChatGenerateTokens = {
   // TOutA?: number,    // Portion of TOut that was used for Audio
 
   // n = Counts (per-call billed server tools)
-  nWebSearch?: number,  // web searches executed - OpenAI tool_usage, Anthropic server_tool_use, xAI server-side tools, Gemini grounding queries
-  nWebFetch?: number,   // web fetches executed - Anthropic server_tool_use
+  nWebSearch?: number,  // web searches executed - OpenAI tool_usage, Anthropic server_tool_use, xAI server-side tools, Gemini search queries, OpenRouter server tools
+  nWebFetch?: number,   // web fetches executed - Anthropic server_tool_use, OpenAI open_page actions, Gemini URL context calls, OpenRouter server tool calls minus searches (web tools only)
   nCodeExec?: number,   // hosted code executions - Anthropic code_execution and its container sub-tools, Gemini executableCode, OpenAI/xAI code_interpreter_call
 
   // If set, indicates unreliability or Stop Reason (sR)
@@ -71,7 +71,7 @@ export type MetricsChatGenerateCost_Md = {
   $cCacheW?: number,    // cache writes (only when write tokens > 0)
   $cOut?: number,       // output, reasoning included
   $cTools?: number,     // per-call tool fees (only when calls > 0)
-  $xPrice?: number,     // provider-confirmed price multiplier vs listed rates (echoed service tier: flex 0.5, fast 2, ...); parsed, and used over the parameter-side multiplier
+  $xPrice?: number,     // price multiplier vs listed rates that $c was computed at: the served tier when the provider echoes it (flex 0.5, fast 2, ...), else the one the request's parameters asked for (Anthropic fast mode)
   $code?:
     | 'free'            // generated for free
     | 'partial-msg'     // partial message generated

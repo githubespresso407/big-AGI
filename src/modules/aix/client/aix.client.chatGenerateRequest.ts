@@ -12,6 +12,7 @@ import { imageBlobConvertType, imageBlobResizeIfNeeded, LLMImageResizeMode } fro
 // NOTE: pay particular attention to the "import type", as this is importing from the server-side Zod definitions
 import type { AixAPIChatGenerate_Request, AixMessages_ModelMessage, AixMessages_UserMessage, AixParts_InlineImagePart, AixParts_MetaCacheControl, AixParts_MetaInReferenceToPart, AixParts_ModelAuxPart } from '../server/api/aix.wiretypes';
 import { AixWire_Vendors } from '../server/api/aix.wiretypes';
+import { aixIssueReplayText } from '../shared/aix.issues.policy';
 
 // TODO: remove console messages to zero, or replace with throws or something
 
@@ -107,6 +108,7 @@ export async function aixCGR_SystemMessage_FromDMessageOrThrow(
           case 'tool_response':
           case 'hosted_resource':
           case 'error':
+          case 'aix.issue':
           case '_pt_sentinel':
             console.warn('[DEV] aixCGR_systemMessageFromInstruction: unexpected System Content fragment', { sFragment });
             break;
@@ -383,6 +385,7 @@ export async function aixCGR_ChatSequence_FromDMessagesOrThrow(
 
           // skipped (non-user)
           case 'error':
+          case 'aix.issue':
           case 'tool_invocation':
           case 'tool_response':
             console.warn('aixCGR_FromDMessages: unexpected Non-User fragment part type', (uFragment.part as any).pt);
@@ -409,6 +412,7 @@ export async function aixCGR_ChatSequence_FromDMessagesOrThrow(
     } else if (dMessageRole === 'assistant') {
 
       const modelMessage: AixMessages_ModelMessage = { role: 'model', parts: [] };
+      let modelErrorParts = 0;
 
       for (const aFragment of m.fragments) {
 
@@ -453,9 +457,20 @@ export async function aixCGR_ChatSequence_FromDMessagesOrThrow(
             break;
 
           case 'error':
-            // Note: the llm will receive the extra '[ERROR]' text; this could be optimized to handle errors better
+            // after content, the error tells the model what went wrong (a cut reply, a failed image); a turn of errors alone is not sent (below)
             modelMessage.parts.push({ pt: 'text', text: `[ERROR] ${aPart.error}` });
+            modelErrorParts++;
             break;
+
+          case 'aix.issue': {
+            // the record's policy decides what the model sees (aix.issues.policy.ts); a replayed issue counts as an error part for the errors-alone rule
+            const replayText = aixIssueReplayText(aPart.issue);
+            if (replayText) {
+              modelMessage.parts.push({ pt: 'text', text: replayText });
+              modelErrorParts++;
+            }
+            break;
+          }
 
           case 'reference':
             const refPart = aPart;
@@ -569,7 +584,9 @@ export async function aixCGR_ChatSequence_FromDMessagesOrThrow(
         }
       }
 
-      if (modelMessage.parts.length > 0) {
+      // a turn of errors alone (e.g. a rejected request) is not sent: the model never answered, and with the error in its place it treats the user's prompt as handled;
+      // the user turns around it become adjacent, as with a skipped or an empty assistant message
+      if (modelMessage.parts.length > modelErrorParts) {
 
         // (on Assistant messages) handle the ant-cache-prompt user/auto flags, on the very last message
         if (mHasAntCacheFlag)
@@ -754,9 +771,9 @@ function clientHotFixGenerateRequest_StripImages(aixChatGenerate: AixAPIChatGene
   // Note: other conversions that would translate to system inside the AIX Dispatch will be handled there, as we have a
   // higher level representation here, where the roles are 'user', 'model', and 'tool'.
 
-  // Remove any inline images from the entire chat sequence
-  for (let i = 0; i < aixChatGenerate.chatSequence.length; i++) {
-    const message = aixChatGenerate.chatSequence[i];
+  // Remove any inline images from the system message (persona images) and the entire chat sequence
+  const { systemMessage, chatSequence } = aixChatGenerate;
+  for (const message of systemMessage ? [systemMessage, ...chatSequence] : chatSequence) {
 
     // Iterate over message parts and remove inline images
     for (let j = message.parts.length - 1; j >= 0; j--) {
@@ -780,7 +797,9 @@ async function clientHotFixGenerateRequest_ConvertWebP(aixChatGenerate: AixAPICh
   let workaroundsCount = 0;
   const quality = toFormat === 'image/jpeg' ? 0.92 : 1.0;
 
-  for (const message of aixChatGenerate.chatSequence) {
+  // the system message carries inline images too (persona images)
+  const { systemMessage, chatSequence } = aixChatGenerate;
+  for (const message of systemMessage ? [systemMessage, ...chatSequence] : chatSequence) {
     for (let j = 0; j < message.parts.length; j++) {
       const part = message.parts[j];
       if (part.pt === 'inline_image' && part.mimeType === 'image/webp') {

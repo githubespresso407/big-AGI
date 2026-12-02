@@ -111,4 +111,4 @@ if (JINA_KEY) {
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED');
-process.exit(failures ? 1 : 0);
+process.exitCode = failures ? 1 : 0;

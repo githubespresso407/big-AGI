@@ -24,7 +24,7 @@ export function copyToClipboard(text: string, typeLabel: string) {
       });
     })
     .catch((err) => {
-      alert(`Failed to message to clipboard${err?.name ? ' (' + err.name + ')' : ''}.\n\n${err?.message || 'Unknown error, likely a permission issue.'}`);
+      alert(`Failed to copy to clipboard${err?.name ? ' (' + err.name + ')' : ''}.\n\n${err?.message || 'Unknown error, likely a permission issue.'}`);
     });
 }
 
@@ -96,6 +96,12 @@ export function clipboardCopyDOMSelectionOrFallback(containerElement: HTMLElemen
   _cleanElementForCopy(div);
   const cleanedHtml = div.innerHTML;
   const cleanedText = _getInnerTextFromFloatingElement(div, fallbackText);
+
+  // No rich copy without ClipboardItem (Firefox before 127): plain text only
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+    copyToClipboard(cleanedText, typeLabel);
+    return;
+  }
 
   // Write both HTML and plain text to clipboard
   const htmlBlob = new Blob([cleanedHtml], { type: 'text/html' });

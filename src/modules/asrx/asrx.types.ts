@@ -8,7 +8,7 @@ import type { ASRX_MODELS } from './asrx.config';
 
 // ASRx Vendor Types (supported ASR / transcription providers)
 
-export type DASRxVendorType = 'deepgram' | 'gemini' | 'openai';
+export type DASRxVendorType = 'assemblyai' | 'deepgram' | 'gemini' | 'openai';
 
 
 // ASRx Engines - instances of ASRx Vendor Types - persisted in store-module-asrx
@@ -33,6 +33,7 @@ export type DASRxEngineId = string; // agiUuidV4('asrx.engine.instance')
 
 // helper for mapping credentials and profile types to the engine type
 interface _TypeMap extends Record<DASRxVendorType, { profile: unknown; credentials: unknown }> {
+  'assemblyai': { profile: DProfileAssemblyAI; credentials: DCredentialsApiKey };
   'deepgram': { profile: DProfileDeepgram; credentials: DCredentialsApiKey };
   'gemini': { profile: DProfileGemini; credentials: DCredentialsLLMSService | DCredentialsApiKey };
   'openai': { profile: DProfileOpenAI; credentials: DCredentialsLLMSService | DCredentialsApiKey };
@@ -45,6 +46,18 @@ interface _TypeMap extends Record<DASRxVendorType, { profile: unknown; credentia
 export type DASRxProfileAny = { [TVt in DASRxVendorType]: DASRxProfile<TVt> }[DASRxVendorType];
 
 export type DASRxProfile<TVt extends DASRxVendorType> = _TypeMap[TVt]['profile'];
+
+export interface DProfileAssemblyAI {
+  dialect: 'assemblyai';
+  api?: 'dictation' | 'prerecorded'; // unset = Auto (Sync); any pick moves to Pre-recorded for what it cannot take (see adapter)
+  region?: 'us' | 'eu';    // data zone pin for all three APIs (unset = AssemblyAI's default routing)
+  language?: string;       // ISO-639-1, comma-separated list allowed (undefined = auto-detect); a code outside Sync/Dictation's 32 runs on Pre-recorded
+  prompt?: string;         // context: what the audio is about (a description, not an instruction)
+  keywords?: string[];     // user dictionary -> keyterms_prompt
+  rewriteMode?: 'fast' | 'smart'; // Dictation cleanup: smart follows detailed instructions, at higher latency (undefined = fast)
+  instruction?: string;    // Dictation cleanup: replaces the default task, e.g. 'a bulleted list'
+  diarize?: boolean;       // speaker labels - runs on Pre-recorded
+}
 
 export interface DProfileDeepgram {
   dialect: 'deepgram';
@@ -63,7 +76,8 @@ export interface DProfileGemini {
   asrModel?: typeof ASRX_MODELS.gemini[number]; // unset = Auto
   mode?: 'smart' | 'verbatim'; // smart: vendor-formatted punctuation + paragraphs (attested formatting); verbatim: literal
   language?: string;       // BCP-47, comma-separated list allowed -> language_codes[] (undefined = auto-detect, 85+ languages; detection is not reported back)
-  keywords?: string[];     // user dictionary -> custom_vocabulary wire param (vendor cap 1000 terms; API-incompatible with diarization/timestamps, which v1 doesn't expose)
+  keywords?: string[];     // user dictionary -> custom_vocabulary wire param (vendor cap 1000 terms; not sent with diarize: the API 400s on the pair)
+  diarize?: boolean;       // speaker labels - forces verbatim mode (smart 400s with diarization)
 }
 
 export interface DProfileOpenAI {
@@ -75,6 +89,9 @@ export interface DProfileOpenAI {
   temperature?: number;    // 0..1 (whisper-1 only; the gpt transcribe models ignore it)
   diarize?: boolean;       // speaker labels - swaps the request onto the gpt-4o-transcribe-diarize model
 }
+
+/** Profile switches a surface can flip on any engine without knowing its vendor (gated by the vendor capabilities). */
+export type ASRxEngineFeature = 'diarize' | 'topics';
 
 
 // Credentials
@@ -112,6 +129,10 @@ export interface ASRxTranscribeBatchOptions {
   languageCode?: string;
   // topic detection: undefined honors the engine profile's policy; true/false overrides it (applied only where the vendor supports it - Deepgram)
   topicsHint?: boolean;
+  // speaker labels: undefined honors the engine profile's policy; true/false overrides it (dictation turns them off: 'Speaker 0:' must not reach the text)
+  diarizeHint?: boolean;
+  // the recording's length, when the caller knows it: a vendor with length-capped APIs picks one that fits up front (AssemblyAI)
+  audioDurationMs?: number;
   // abort the transcription mid-flight
   signal?: AbortSignal;
   // NorthBridge-style operation metadata (for future use in an ops panel)
@@ -125,6 +146,7 @@ export type ASRxBatchResult =
       success: true;
       text: string;
       model: string;          // `${vendorType}/${asrModel}` - suitable for VoiceTranscript.model
+      profile: DASRxProfileAny; // the profile that ran: the engine's, with this call's overrides applied
       language?: string;      // detected or confirmed language (when provided by the vendor)
       confidence?: number;    // 0..1, when provided
       durationMs?: number;    // client-measured round-trip (or vendor-reported when available)

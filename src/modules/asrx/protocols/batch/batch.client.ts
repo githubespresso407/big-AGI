@@ -60,6 +60,10 @@ export async function asrxTranscribeBatch(
   if (options?.topicsHint !== undefined && effectiveEngine.vendorType === 'deepgram')
     effectiveEngine = { ...effectiveEngine, profile: { ...effectiveEngine.profile, topics: options.topicsHint } };
 
+  // 2c. Caller speaker-labels hint wins over the profile policy (every vendor has the switch)
+  if (options?.diarizeHint !== undefined)
+    effectiveEngine = { ...effectiveEngine, profile: { ...effectiveEngine.profile, diarize: options.diarizeHint } } as DASRxEngineAny;
+
   // 3. Build wire access from credentials (dereferences 'llms-service')
   const access = _buildBatchWireAccess(effectiveEngine);
   if (!access)
@@ -83,12 +87,14 @@ export async function asrxTranscribeBatch(
       audio: audioBytes,
       mimeType,
       languageCode: options?.languageCode,
+      audioDurationMs: options?.audioDurationMs,
       signal: options?.signal,
     });
     return {
       success: true,
       text: output.text,
       model: output.model,
+      profile: effectiveEngine.profile,
       ...(output.language ? { language: output.language } : {}),
       ...(output.confidence !== undefined ? { confidence: output.confidence } : {}),
       ...(output.durationMs !== undefined ? { durationMs: output.durationMs } : {}),
@@ -157,6 +163,12 @@ function _buildBatchWireAccess(engine: DASRxEngineAny): ASRxAccess | null {
 
     case 'api-key':
       switch (engine.vendorType) {
+        case 'assemblyai':
+          return {
+            dialect: 'assemblyai',
+            apiKey: c.apiKey,
+          };
+
         case 'deepgram':
           return {
             dialect: 'deepgram',
@@ -184,7 +196,7 @@ function _buildBatchWireAccess(engine: DASRxEngineAny): ASRxAccess | null {
       }
 
     case 'llms-service': {
-      // Deepgram never links (credentials forced api-key by _TypeMap)
+      // AssemblyAI and Deepgram never link (credentials forced api-key by _TypeMap)
       const service = findModelsServiceOrNull(c.serviceId);
       if (!service) return null;
       switch (engine.vendorType) {
