@@ -3,7 +3,6 @@ import { persist } from 'zustand/middleware';
 
 import { CapabilityBrowsing } from '~/common/components/useCapabilities';
 import { hasServerConf } from '~/common/app.serverconf';
-import { isValidJinaApiKey, useJinaStore } from '~/modules/jina/store-module-jina';
 
 
 export type BrowsePageTransform = 'html' | 'text' | 'markdown';
@@ -55,18 +54,19 @@ export const useBrowseStore = create<BrowseState>()(
 
 
 export function useBrowseCapability(): CapabilityBrowsing {
+  return getBrowseCapability(useBrowseStore());
+}
+
+export function getBrowseCapability(state: BrowseState = useBrowseStore.getState()): CapabilityBrowsing {
   // server config
   const isServerConfig = hasServerConf('hasBrowsing');
 
   // external client state
-  const { wssEndpoint, enableComposerAttach, enableReactTool, enablePersonaTool } = useBrowseStore();
-  const { jinaApiKey } = useJinaStore();
+  const { wssEndpoint, enableComposerAttach, enableReactTool, enablePersonaTool } = state;
 
   // derived state
-  const isWssValid = (wssEndpoint?.startsWith('wss://') && wssEndpoint?.length > 10) || (wssEndpoint?.startsWith('ws://') && wssEndpoint?.length > 9);
-  const isJinaValid = isValidJinaApiKey(jinaApiKey); // [Jina patch] empty WSS + valid Jina key (or server-side JINA_API_KEY) enables browsing
-  const isClientConfig = !!wssEndpoint || !!jinaApiKey;
-  const isClientValid = isWssValid || isJinaValid;
+  const isClientConfig = !!wssEndpoint;
+  const isClientValid = (wssEndpoint?.startsWith('wss://') && wssEndpoint?.length > 10) || (wssEndpoint?.startsWith('ws://') && wssEndpoint?.length > 9);
   const mayWork = isServerConfig || (isClientConfig && isClientValid);
 
   return {

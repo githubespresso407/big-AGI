@@ -68,8 +68,9 @@ export const backendRouter = createTRPCRouter({
         hasLlmXAI: !!env.XAI_API_KEY,
         // others
         hasDB: (!!env.MDB_URI) || (!!env.POSTGRES_PRISMA_URL && !!env.POSTGRES_URL_NON_POOLING),
-        hasBrowsing: !!env.PUPPETEER_WSS_ENDPOINT || !!env.JINA_API_KEY,
-        hasGoogleCustomSearch: (!!env.GOOGLE_CSE_ID && !!env.GOOGLE_CLOUD_API_KEY) || !!env.JINA_API_KEY,
+        hasBrowsing: !!env.PUPPETEER_WSS_ENDPOINT,
+        hasExaSearch: !!env.EXA_API_KEY?.trim(),
+        hasGoogleCustomSearch: !!env.GOOGLE_CSE_ID && !!env.GOOGLE_CLOUD_API_KEY,
         hasVoiceElevenLabs: !!env.ELEVENLABS_API_KEY,
         // hashes - TODO(2026-11): remove hashLlmReconfig + generateLlmEnvConfigHash: unread since LLM-Defs (per-vendor defsV), kept for pre-LLM-Defs clients
         hashLlmReconfig: generateLlmEnvConfigHash(env),

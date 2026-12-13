@@ -120,9 +120,8 @@ export const env = createEnv({
     GOOGLE_CLOUD_API_KEY: z.string().optional(),
     GOOGLE_CSE_ID: z.string().optional(),
 
-    // [Jina patch] Jina AI Reader/Search (r.jina.ai / s.jina.ai)
-    JINA_API_KEY: z.string().optional(),
-    EXA_API_KEY: z.string().optional(), // [Exa patch]
+    // Exa Search
+    EXA_API_KEY: z.string().optional(),
 
 
     // Text-To-Speech: ElevenLabs - speech.ts

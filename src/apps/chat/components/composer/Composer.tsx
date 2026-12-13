@@ -13,6 +13,7 @@ import type { AppChatIntent } from '../../AppChat';
 import { useChatAutoSuggestAttachmentPrompts, useChatMicTimeoutMsValue } from '../../store-app-chat';
 
 import { useAgiAttachmentPrompts } from '~/modules/aifn/agiattachmentprompts/useAgiAttachmentPrompts';
+import { augmentTextWithWebSearch } from '~/modules/autosearch/autosearch';
 import { useBrowseCapability } from '~/modules/browse/store-module-browsing';
 
 import type { DComposerPendingPart } from '~/common/chat-overlay/store-perchat-composer_slice';
@@ -35,7 +36,6 @@ import { copyToClipboard, supportsClipboardRead } from '~/common/util/clipboardU
 import { createHostedResourceContentFragment, createTextContentFragment, DMessageAttachmentFragment, DMessageContentFragment, duplicateDMessageFragments } from '~/common/stores/chat/chat.fragments';
 import { glueForMessageTokens, marshallWrapDocFragments } from '~/common/stores/chat/chat.tokens';
 import { isValidConversation, useChatStore } from '~/common/stores/chat/store-chats';
-import { augmentTextWithWebSearch } from '~/modules/jina/autosearch';
 import { orderedUserFragments } from '~/common/stores/chat/chat.fragment-order';
 import { getAllModelParameterValues } from '~/common/stores/llms/llms.parameters';
 import { launchAppCall, removeQueryParam, useRouterQuery } from '~/common/app.routes';
@@ -341,8 +341,7 @@ function Composer(props: {
     // prepare the fragments: content (if any) and attachments (if allowed, and any)
     const fragments: (DMessageContentFragment | DMessageAttachmentFragment)[] = [];
 
-    // [Jina patch] auto web search: a gate may augment the outgoing text with fresh results
-    // (plain-chat tool use; skipped for image generation and ReAct, which has its own tools)
+    // ReAct has its own tools and image generation takes the original prompt.
     let outgoingText = composerText;
     if (composerText && _chatExecuteMode !== 'generate-image' && _chatExecuteMode !== 'react-content') {
       const priorMessages = useChatStore.getState().conversations.find(_c => _c.id === targetConversationId)?.messages || [];
@@ -1142,7 +1141,7 @@ function Composer(props: {
                 {/* [desktop] Call secondary button - hidden when speech recognition is not available */}
                 {showChatExtras && speechMayWork && <ButtonCallMemo disabled={noConversation || noLLM || assistantAbortible} onClick={handleCallClicked} />}
 
-                {/* [Jina patch][desktop] Auto web search toggle */}
+                {/* [desktop] Auto web search toggle */}
                 <ButtonAutoSearchMemo disabled={noConversation || noLLM || assistantAbortible} />
 
                 {/* [desktop] Draw Options secondary button */}

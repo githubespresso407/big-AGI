@@ -1,5 +1,5 @@
 import { Agent } from '~/modules/aifn/react/react';
-import { useBrowseStore } from '~/modules/browse/store-module-browsing';
+import { getBrowseCapability } from '~/modules/browse/store-module-browsing';
 
 import type { ConversationHandler } from '~/common/chat-overlay/ConversationHandler';
 import type { DLLMId } from '~/common/stores/llms/llms.types';
@@ -9,15 +9,10 @@ import { createErrorContentFragment, createTextContentFragment, isTextContentFra
 // configuration
 const EPHEMERAL_DELETION_DELAY = 5 * 1000;
 
-// [Jina patch] ReAct chat-history context
 const REACT_HISTORY_TURNS = 6;   // last N user/assistant messages
 const REACT_HISTORY_CHARS = 600; // per-message cap
 
-/**
- * [Jina patch] Builds a compact transcript of the recent conversation so /react can
- * resolve follow-ups ("what about the second one?"). Addresses the upstream
- * `TODO: to initialize with previous chat messages to provide context` in react.ts.
- */
+/** Give /react enough context to resolve follow-ups such as "what about the second one?". */
 function buildHistoryContext(cHandler: ConversationHandler): string {
   let messages: Readonly<DMessage[]>;
   try {
@@ -52,7 +47,7 @@ export async function runReActUpdatingState(cHandler: ConversationHandler, quest
     '...',
     { generator: { mgt: 'named', name: assistantModelLabel } },
   );
-  const { enableReactTool: enableBrowse } = useBrowseStore.getState();
+  const enableBrowse = getBrowseCapability().inReact;
 
   // Abort controller for the ReAct loop
   const abortController = new AbortController();
@@ -70,8 +65,6 @@ export async function runReActUpdatingState(cHandler: ConversationHandler, quest
 
   try {
 
-    // react loop
-    // [Jina patch] prepend the recent conversation so follow-up questions resolve
     const historyContext = buildHistoryContext(cHandler);
     const contextualQuestion = historyContext
       ? `For context, here is the recent conversation:\n\n${historyContext}\n\nQuestion (if it references earlier topics, use the context above to interpret it): ${question}`

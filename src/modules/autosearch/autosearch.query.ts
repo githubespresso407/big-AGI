@@ -1,7 +1,4 @@
-/**
- * [Jina patch] Pure query-building logic for auto-search - kept free of runtime
- * imports so it can be unit-tested under plain tsx (see autosearch.test.ts).
- */
+/** Query building and response parsing for auto-search. */
 
 // configuration
 const AUTOSEARCH_QUERY_MAX_CHARS = 280;
@@ -123,9 +120,7 @@ export function parseSearchGateResponse(output: string, forceSearch: boolean): S
 }
 
 /**
- * Reduces Jina Reader markdown to dense plain text: drops image embeds, converts
- * links to their anchor text, removes nav-style link list lines and empty husk lines.
- * This is what lets the char budget hold actual page data instead of navigation.
+ * Strip images, link targets and separators before applying the page text budget.
  */
 export function cleanFetchedMarkdown(markdown: string): string {
   return markdown

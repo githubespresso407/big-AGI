@@ -34,6 +34,7 @@ export interface LegacyServerConf {
   // others
   hasDB: boolean;
   hasBrowsing: boolean;
+  hasExaSearch: boolean;
   hasGoogleCustomSearch: boolean;
   hasVoiceElevenLabs: boolean;
 }
@@ -79,6 +80,7 @@ const useBackendCapabilitiesStore = create<BackendStore>()(
     hasLlmXAI: false,
     hasDB: false,
     hasBrowsing: false,
+    hasExaSearch: false,
     hasGoogleCustomSearch: false,
     hasVoiceElevenLabs: false,
     hashLlmReconfig: '',

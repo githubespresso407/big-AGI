@@ -6,29 +6,13 @@ import { getDomainModelIdOrThrow } from '~/common/stores/llms/store-llms';
 
 import { aixChatGenerateText_Simple } from '~/modules/aix/client/aix.client';
 import { callBrowseFetchPageOrThrow } from '~/modules/browse/browse.client';
-import { callApiSearchGoogle } from '~/modules/google/search.client';
+import { getBrowseCapability } from '~/modules/browse/store-module-browsing';
+import { callApiSearchGoogle, mayHaveWebSearch } from '~/modules/google/search.client';
 
-import { useJinaStore } from './store-module-jina';
+import { useAutoSearchStore } from './store-module-autosearch';
 import type { SearchGateTurn } from './autosearch.query';
 import { buildSearchGatePrompts, buildSearchQuery, cleanFetchedMarkdown, parseSearchGateResponse } from './autosearch.query';
 
-
-/**
- * [Jina patch] Auto-search: outgoing user messages can be augmented with fresh web
- * search results before the model sees them - plain chat gains "search the internet
- * when needed" behavior without /react.
- *
- * Modes (composer Web button / Google Search settings):
- * - off: messages are sent untouched
- * - auto: a fast LLM gate sees the recent conversation and decides whether a search
- *   is needed; if so it rewrites the message into a standalone query ("when will it
- *   be released?" -> "Dune Part Three release date")
- * - always: every message is searched, with the same LLM-based query rewrite
- *
- * If the gate model is unavailable or fails, falls back to the heuristic query
- * builder (previous user message folded in for follow-ups) and searches anyway.
- * Fails open: any search/browse error returns the original text untouched.
- */
 
 // configuration
 const AUTOSEARCH_RESULT_COUNT = 5;
@@ -68,8 +52,8 @@ export function extractRecentGateTurns(messages: Readonly<DMessage[]>, count: nu
 }
 
 /**
- * Returns the user text, possibly prefixed with a web-search context block.
- * Fails open: any gate/search/browse error returns the original text untouched.
+ * An unavailable gate falls back to a heuristic query. If search fails, send the
+ * original message. Each result can stand on its own without a browser.
  */
 export async function augmentTextWithWebSearch(
   userText: string,
@@ -78,9 +62,13 @@ export async function augmentTextWithWebSearch(
   onStatus?: (message: string) => void,
 ): Promise<string> {
 
-  const mode = useJinaStore.getState().autoSearchMode;
+  const mode = useAutoSearchStore.getState().autoSearchMode;
   if (mode === 'off' || !userText.trim())
     return userText;
+  if (!mayHaveWebSearch()) {
+    onStatus?.('Web search needs Google or Exa. Sending without results.');
+    return userText;
+  }
 
   const forceSearch = mode === 'always';
 
@@ -111,22 +99,22 @@ export async function augmentTextWithWebSearch(
   try {
     onStatus?.(`Searching the web: "${queryPreview}"`);
 
-    // routes to Exa/Jina Search when Google PSE isn't configured (see search.client.ts)
     const { pages } = await callApiSearchGoogle(query, AUTOSEARCH_RESULT_COUNT + 2);
     const top = pages.filter(p => p.link?.startsWith('http')).slice(0, AUTOSEARCH_RESULT_COUNT);
     if (!top.length)
       return userText;
 
-    // fetch each page via the browse backend (Jina Reader) in parallel; fall back to the snippet
+    const browse = getBrowseCapability().mayWork;
     const sections = await Promise.all(top.map(async (p, index) => {
       let body = p.snippet || '';
-      try {
-        const page = await callBrowseFetchPageOrThrow(p.link, ['markdown']);
-        const markdown = page.content?.markdown || page.content?.text || '';
-        if (markdown.trim())
-          body = cleanFetchedMarkdown(markdown).slice(0, AUTOSEARCH_PAGE_MAX_CHARS).trim();
-      } catch {
-        // keep the snippet
+      if (browse) {
+        try {
+          const page = await callBrowseFetchPageOrThrow(p.link, ['markdown']);
+          const markdown = page.content?.markdown || page.content?.text || '';
+          body = cleanFetchedMarkdown(markdown).slice(0, AUTOSEARCH_PAGE_MAX_CHARS).trim() || body;
+        } catch {
+          // Keep the search snippet when a page cannot be loaded.
+        }
       }
       return `[${index + 1}] ${p.title}\n${p.link}\n${body}`;
     }));

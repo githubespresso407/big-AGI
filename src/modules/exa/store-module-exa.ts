@@ -1,4 +1,3 @@
-// [Exa patch] Exa API key store (mirrors store-module-jina)
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 

@@ -1,8 +1,5 @@
 /// <reference types="node" />
 
-// Unit tests for the auto-search query builder (follow-up handling).
-// Run: NODE_ENV=development npx tsx --test src/modules/jina/autosearch.test.ts
-
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 

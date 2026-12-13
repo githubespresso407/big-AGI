@@ -659,7 +659,7 @@ export namespace AixWire_API {
       'chat-followup-diagram',
       'chat-followup-htmlui',
       'chat-react-turn',
-      'chat-search-gate',         // [Jina patch] auto-search gate: decide + rewrite query
+      'chat-search-gate',         // Decide whether to search and rewrite the query
       'draw-expand-prompt',
       'fixup-code',
 

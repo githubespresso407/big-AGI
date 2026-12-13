@@ -1,6 +1,9 @@
 import * as z from 'zod/v4';
 import { TRPCError } from '@trpc/server';
 
+import type { ExaWireResponse } from '~/modules/exa/exa-search';
+import { EXA_SEARCH_ENDPOINT, exaBuildSearchRequest, exaMapSearchResponse } from '~/modules/exa/exa-search';
+
 import { authedProcedure, createTRPCRouter, publicProcedure } from '~/server/trpc/trpc.server';
 import { env } from '~/server/env.server';
 import { fetchJsonOrTRPCThrow } from '~/server/trpc/trpc.router.fetchers';
@@ -8,8 +11,6 @@ import { fetchJsonOrTRPCThrow } from '~/server/trpc/trpc.router.fetchers';
 import type { Search } from './search.types';
 import type { VertexLinkResolution } from './vertexai.types';
 import { VERTEX_GROUNDING_REDIRECT_PREFIX } from './vertexai.types';
-import { EXA_SEARCH_ENDPOINT, exaBuildSearchRequest, exaMapSearchResponse } from '~/modules/exa/exa-search'; // [Exa patch]
-import type { ExaWireResponse } from '~/modules/exa/exa-search'; // [Exa patch]
 
 
 // configuration (Vertex AI grounding links)
@@ -21,34 +22,26 @@ const GROUNDING_MAX_DEADLINE_MS = 8000;
 export const googleSearchRouter = createTRPCRouter({
 
   /**
-   * Google Search via the Google Programmable Search product
+   * Google Programmable Search or Exa Search.
    */
   search: publicProcedure
     .input(z.object({
       query: z.string(),
       items: z.number(),
-      provider: z.enum(['google', 'jina', 'exa']).optional(), // [Jina patch]/[Exa patch] defaults to google for backwards compatibility
+      provider: z.enum(['google', 'exa']).optional(),
       key: z.string().optional(), // could be server-set
       cx: z.string().optional(), // could be server-set
-      jinaKey: z.string().optional(), // [Jina patch] could be server-set (JINA_API_KEY)
-      exaKey: z.string().optional(), // [Exa patch] could be server-set (EXA_API_KEY)
+      exaKey: z.string().optional(),
       restrictToDomain: z.string().nullable(),
     }))
     .query(async ({ input }): Promise<{ pages: Search.API.BriefResult[] }> => {
 
-      // [Jina patch] Jina Search (s.jina.ai) - used when requested, or when Google credentials
-      // are missing but a Jina key is available
-      const googleKey = (input.key || env.GOOGLE_CLOUD_API_KEY || '').trim();
-      const googleCx = (input.cx || env.GOOGLE_CSE_ID || '').trim();
-      const jinaKey = (input.jinaKey || env.JINA_API_KEY || '').trim();
-      // [Exa patch] precedence when Google PSE is missing: Exa first, then Jina
-      const exaKey = (input.exaKey || env.EXA_API_KEY || '').trim();
+      const googleKey = input.key?.trim() || env.GOOGLE_CLOUD_API_KEY?.trim();
+      const googleCx = input.cx?.trim() || env.GOOGLE_CSE_ID?.trim();
+      const exaKey = input.exaKey?.trim() || env.EXA_API_KEY?.trim();
       const hasGoogle = !!googleKey && !!googleCx;
-      const useExa = input.provider === 'exa' || (!hasGoogle && !!exaKey);
-      const useJina = !useExa && (input.provider === 'jina' || (!hasGoogle && !!jinaKey));
 
-      // [Exa patch] Exa Search (api.exa.ai)
-      if (useExa) {
+      if (input.provider === 'exa' || (!hasGoogle && exaKey)) {
         if (!exaKey)
           throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Missing Exa API Key (api.exa.ai requires one)' });
 
@@ -76,49 +69,13 @@ export const googleSearchRouter = createTRPCRouter({
         return { pages };
       }
 
-      if (useJina) {
-        if (!jinaKey)
-          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Missing Jina API Key (s.jina.ai requires one)' });
-
-        // domain restriction via the standard site: operator
-        const jinaQuery = input.restrictToDomain
-          ? `${input.query.trim()} site:${input.restrictToDomain.trim()}`
-          : input.query.trim();
-
-        const data: {
-          code?: number, status?: number,
-          data?: { title?: string, url?: string, description?: string, content?: string }[],
-          message?: string, readableMessage?: string,
-        } = await fetchJsonOrTRPCThrow({
-          url: `https://s.jina.ai/${encodeURIComponent(jinaQuery)}`,
-          name: 'Jina Search',
-          headers: {
-            'Accept': 'application/json',
-            'Accept-Encoding': 'gzip',
-            'Authorization': `Bearer ${jinaKey}`,
-            'User-Agent': 'Big-AGI (gzip)',
-          },
-        });
-
-        if (!data.data)
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: `Jina Search API error: ${data.readableMessage || data.message || 'unknown error'}`,
-          });
-
-        return {
-          pages: data.data.slice(0, input.items).map((result): Search.API.BriefResult => ({
-            title: result.title || '',
-            link: result.url || '',
-            snippet: result.description || '',
-          })),
-        };
-      }
+      if (!hasGoogle)
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Configure Google Programmable Search or an Exa API key to search the web.' });
 
       const customSearchParams: Search.Wire.RequestParams = {
         q: input.query.trim(),
-        cx: (input.cx || env.GOOGLE_CSE_ID || '').trim(),
-        key: (input.key || env.GOOGLE_CLOUD_API_KEY || '').trim(),
+        cx: googleCx,
+        key: googleKey,
         num: input.items,
       };
 
@@ -127,9 +84,6 @@ export const googleSearchRouter = createTRPCRouter({
         customSearchParams.siteSearch = input.restrictToDomain.trim();
         customSearchParams.siteSearchFilter = 'i'; // 'i' to include only these results (vs 'e' to exclude)
       }
-
-      if (!customSearchParams.key || !customSearchParams.cx)
-        throw new Error('Missing API Key or Custom Search Engine ID');
 
       const url = `https://www.googleapis.com/customsearch/v1?${objectToQueryString(customSearchParams)}`;
       const data: Search.Wire.SearchResponse & { error?: { message?: string } } = await fetchJsonOrTRPCThrow({

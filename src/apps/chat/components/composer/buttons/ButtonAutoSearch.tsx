@@ -6,14 +6,8 @@ import { SxProps } from '@mui/joy/styles/types';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import TravelExploreIcon from '@mui/icons-material/TravelExplore';
 
-import type { AutoSearchMode } from '~/modules/jina/store-module-jina';
-import { useJinaStore } from '~/modules/jina/store-module-jina';
+import { type AutoSearchMode, useAutoSearchStore } from '~/modules/autosearch/store-module-autosearch';
 
-
-// [Jina patch] Auto web search: 3-state composer toggle.
-// - off: messages sent untouched
-// - auto: a fast LLM gate decides per message whether to search, and rewrites the query standalone (uses chat context)
-// - always: every message is searched (same context-aware query rewrite)
 
 const NEXT_MODE: Record<AutoSearchMode, AutoSearchMode> = { off: 'auto', auto: 'always', always: 'off' };
 
@@ -43,7 +37,7 @@ export const ButtonAutoSearchMemo = React.memo(ButtonAutoSearch);
 
 function ButtonAutoSearch(props: { isMobile?: boolean, disabled?: boolean }) {
 
-  const { autoSearchMode, setAutoSearchMode } = useJinaStore(useShallow(state => ({
+  const { autoSearchMode, setAutoSearchMode } = useAutoSearchStore(useShallow(state => ({
     autoSearchMode: state.autoSearchMode,
     setAutoSearchMode: state.setAutoSearchMode,
   })));

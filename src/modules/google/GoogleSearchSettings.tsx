@@ -5,10 +5,11 @@ import { FormControl, FormHelperText, Input, Option, Select, Typography } from '
 import KeyIcon from '@mui/icons-material/Key';
 import SearchIcon from '@mui/icons-material/Search';
 
-import { hasServerConf } from '~/common/app.serverconf';
-import { isValidJinaApiKey, useJinaStore } from '~/modules/jina/store-module-jina';
-import { isValidExaApiKey, useExaStore } from '~/modules/exa/store-module-exa'; // [Exa patch]
+import { useAutoSearchStore } from '~/modules/autosearch/store-module-autosearch';
+import { isValidExaApiKey, useExaStore } from '~/modules/exa/store-module-exa';
 
+import { hasServerConf } from '~/common/app.serverconf';
+import { AlreadySet } from '~/common/components/AlreadySet';
 import { ExternalLink } from '~/common/components/ExternalLink';
 import { FormInputKey } from '~/common/components/forms/FormInputKey';
 import { FormLabelStart } from '~/common/components/forms/FormLabelStart';
@@ -22,16 +23,17 @@ export function GoogleSearchSettings() {
 
   // external state
   const backendHasGoogle = hasServerConf('hasGoogleCustomSearch');
+  const backendHasExa = hasServerConf('hasExaSearch');
   const { googleCloudApiKey, setGoogleCloudApiKey, googleCSEId, setGoogleCSEId, restrictToDomain, setRestrictToDomain } = useGoogleSearchStore(useShallow(state => ({
     googleCloudApiKey: state.googleCloudApiKey, setGoogleCloudApiKey: state.setGoogleCloudApiKey,
     googleCSEId: state.googleCSEId, setGoogleCSEId: state.setGoogleCSEId,
     restrictToDomain: state.restrictToDomain, setRestrictToDomain: state.setRestrictToDomain,
   })));
-  const { jinaApiKey, setJinaApiKey } = useJinaStore(useShallow(state => ({
-    jinaApiKey: state.jinaApiKey,
-    setJinaApiKey: state.setJinaApiKey,
+  const { exaApiKey, setExaApiKey } = useExaStore(useShallow(state => ({
+    exaApiKey: state.exaApiKey,
+    setExaApiKey: state.setExaApiKey,
   })));
-  const { autoSearchMode, setAutoSearchMode } = useJinaStore(useShallow(state => ({
+  const { autoSearchMode, setAutoSearchMode } = useAutoSearchStore(useShallow(state => ({
     autoSearchMode: state.autoSearchMode,
     setAutoSearchMode: state.setAutoSearchMode,
   })));
@@ -40,13 +42,9 @@ export function GoogleSearchSettings() {
   // derived state
   const isValidKey = googleCloudApiKey ? isValidGoogleCloudApiKey(googleCloudApiKey) : backendHasGoogle;
   const isValidId = googleCSEId ? isValidGoogleCseId(googleCSEId) : backendHasGoogle;
-  const isJinaValid = isValidJinaApiKey(jinaApiKey); // [Jina patch] valid Jina key substitutes for Google PSE
-  const { exaApiKey, setExaApiKey } = useExaStore(useShallow(state => ({ // [Exa patch]
-    exaApiKey: state.exaApiKey,
-    setExaApiKey: state.setExaApiKey,
-  })));
-  const isExaValid = isValidExaApiKey(exaApiKey); // [Exa patch] valid Exa key is preferred over Jina for search
-  const googleSatisfied = (isValidKey && isValidId) || isExaValid || isJinaValid;
+  const isExaValid = isValidExaApiKey(exaApiKey);
+  const hasExa = isExaValid || backendHasExa;
+  const googlePlaceholder = backendHasGoogle ? '...' : hasExa ? 'optional' : 'missing';
 
 
   const handleGoogleApiKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => setGoogleCloudApiKey(e.target.value);
@@ -59,21 +57,12 @@ export function GoogleSearchSettings() {
   return <>
 
     <Typography level='body-sm'>
-      For custom search engines or domain-specific searches. Most models have native search capabilities. Uses the Google <ExternalLink href='https://developers.google.com/custom-search/v1/overview'>Programmable Search Engine</ExternalLink> API, or <ExternalLink href='https://jina.ai'>Jina Search</ExternalLink> as an alternative (single key, no CSE setup).
+      Use Exa or <ExternalLink href='https://developers.google.com/custom-search/v1/overview'>Google Programmable Search</ExternalLink> for web searches. Google takes priority when you enter both Google credentials here.
     </Typography>
 
-    {/* [Jina patch] Jina Search key - used when the Google PSE credentials below are not set */}
-    <FormInputKey
-      autoCompleteId='jina-search-key' label='Jina API Key'
-      description={<>Simplest option - get one at <Link href='https://jina.ai' noLinkStyle target='_blank'>jina.ai</Link></>}
-      value={jinaApiKey} onChange={setJinaApiKey}
-      required={false} isError={!!jinaApiKey && !isJinaValid}
-      placeholder='jina_...'
-    />
-
-    {/* [Exa patch] Exa Search key - preferred over Jina when set (Jina stays the browse/reader backend) */}
     <FormInputKey
       autoCompleteId='exa-key' label='Exa API Key'
+      rightLabel={backendHasExa ? <AlreadySet overridden={isExaValid} /> : undefined}
       description={<>Neural web search - get one at <Link href='https://exa.ai' noLinkStyle target='_blank'>exa.ai</Link></>}
       value={exaApiKey} onChange={setExaApiKey}
       required={false} isError={!!exaApiKey && !isExaValid}
@@ -85,7 +74,7 @@ export function GoogleSearchSettings() {
                       description={<>Create one <Link href='https://console.cloud.google.com/apis/credentials' noLinkStyle target='_blank'>here</Link></>}
                       tooltip='Create your Google Cloud "API Key Credential" and enter it here' />
       <Input
-        variant='outlined' placeholder={backendHasGoogle ? '...' : (isExaValid ? 'unused (Exa)' : isJinaValid ? 'unused (Jina)' : 'missing')} error={!googleSatisfied && !isValidKey}
+        variant='outlined' placeholder={googlePlaceholder} error={!hasExa && !isValidKey}
         value={googleCloudApiKey} onChange={handleGoogleApiKeyChange}
         startDecorator={<KeyIcon />}
         slotProps={{ input: { sx: { width: '100%' } } }}
@@ -98,7 +87,7 @@ export function GoogleSearchSettings() {
                       description={<>Get it <Link href='https://programmablesearchengine.google.com/' noLinkStyle target='_blank'>here</Link></>}
                       tooltip='Create your Google "Programmable Search Engine" and enter its ID here' />
       <Input
-        variant='outlined' placeholder={backendHasGoogle ? '...' : (isExaValid ? 'unused (Exa)' : isJinaValid ? 'unused (Jina)' : 'missing')} error={!googleSatisfied && !isValidId}
+        variant='outlined' placeholder={googlePlaceholder} error={!hasExa && !isValidId}
         value={googleCSEId} onChange={handleCseIdChange}
         startDecorator={<SearchIcon />}
         slotProps={{ input: { sx: { width: '100%' } } }}
@@ -119,7 +108,6 @@ export function GoogleSearchSettings() {
       />
     </FormControl>
 
-    {/* [Jina patch] auto-search mode (same control as the composer Web button; useful on mobile) */}
     <FormControl orientation='horizontal' sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
       <FormLabelStart title='Auto web search'
                       description='Same as the composer Web button'

@@ -1,7 +1,7 @@
-import { apiAsync } from '~/common/util/trpc.client';
+import { isValidExaApiKey, useExaStore } from '~/modules/exa/store-module-exa';
 
-import { isValidJinaApiKey, useJinaStore } from '~/modules/jina/store-module-jina';
-import { isValidExaApiKey, useExaStore } from '~/modules/exa/store-module-exa'; // [Exa patch]
+import { hasServerConf } from '~/common/app.serverconf';
+import { apiAsync } from '~/common/util/trpc.client';
 
 import { Search } from './search.types';
 import { useGoogleSearchStore } from './store-module-google';
@@ -11,6 +11,14 @@ export const isValidGoogleCloudApiKey = (apiKey?: string) => !!apiKey && apiKey.
 export const isValidGoogleCseId = (cseId?: string) => !!cseId && cseId.trim()?.length >= 17;
 
 
+/** Either half of a Google configuration can come from the server. */
+export function mayHaveWebSearch(): boolean {
+  const { googleCloudApiKey, googleCSEId } = useGoogleSearchStore.getState();
+  return hasServerConf('hasGoogleCustomSearch') || hasServerConf('hasExaSearch')
+    || !!googleCloudApiKey.trim() || !!googleCSEId.trim() || isValidExaApiKey(useExaStore.getState().exaApiKey);
+}
+
+
 /**
  * This function either returns the Search JSON response, or throws a descriptive error string
  */
@@ -18,26 +26,19 @@ export async function callApiSearchGoogle(query: string, items: number, restrict
 
   // get the keys (empty if they're on server)
   const { googleCloudApiKey, googleCSEId, restrictToDomain: defaultRestrictToDomain } = useGoogleSearchStore.getState();
-  const { jinaApiKey } = useJinaStore.getState();
-  const { exaApiKey } = useExaStore.getState(); // [Exa patch]
+  const { exaApiKey } = useExaStore.getState();
 
-  // [Jina patch]/[Exa patch] route to Exa/Jina Search when Google PSE isn't configured client-side;
-  // when no client keys are set, the server decides (env fallback: Google -> EXA_API_KEY -> JINA_API_KEY).
-  // Note: a client-set Jina key no longer forces 'jina' - it's passed along and the server applies the
-  // same precedence, so a server-side EXA_API_KEY still wins for search.
+  // A complete client configuration takes priority. The server can fill missing Google credentials or use Exa.
   const hasGoogle = isValidGoogleCloudApiKey(googleCloudApiKey) && isValidGoogleCseId(googleCSEId);
-  const hasExa = isValidExaApiKey(exaApiKey);
-  const provider = hasGoogle ? 'google' : hasExa ? 'exa' : 'google';
+  const useExa = !hasGoogle && isValidExaApiKey(exaApiKey);
 
   try {
     return await apiAsync.googleSearch.search.query({
       query,
       items,
-      provider,
-      key: googleCloudApiKey,
-      cx: googleCSEId,
-      ...(!!jinaApiKey.trim() && { jinaKey: jinaApiKey.trim() }),
-      ...(hasExa && { exaKey: exaApiKey.trim() }),
+      ...(useExa
+        ? { provider: 'exa' as const, exaKey: exaApiKey.trim() }
+        : { key: googleCloudApiKey, cx: googleCSEId }),
       restrictToDomain: restrictToDomain || defaultRestrictToDomain || null,
     });
   } catch (error: any) {
