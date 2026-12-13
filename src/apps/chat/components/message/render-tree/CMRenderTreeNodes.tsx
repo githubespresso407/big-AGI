@@ -9,9 +9,11 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 
 import type { AutoBlocksHtmlRenderVariant } from '~/modules/blocks/AutoBlocksRenderer';
 import { HostedLinksProvider } from '~/modules/blocks/markdown/HostedLinksContext';
+import { RenderMarkdownPrimer } from '~/modules/blocks/markdown/RenderMarkdown';
 import { ScaledTextBlockRenderer } from '~/modules/blocks/ScaledTextBlockRenderer';
 import type { ModelVendorId } from '~/modules/llms/vendors/vendors.registry';
 import { aixIssueFails } from '~/modules/aix/shared/aix.issues';
+import { blocksGutterSx } from '~/modules/blocks/BlocksContainers';
 
 import type { ContentScaling, UIComplexityMode } from '~/common/app.theme';
 import type { DMessageFragment, DMessageFragmentId } from '~/common/stores/chat/chat.fragments';
@@ -124,7 +126,7 @@ const _assistantReorderNoticeSx: SxProps = {
   mb: 1,
 } as const;
 
-const _blockGutterSx: SxProps = {
+const _blockHandlerSx: SxProps = {
   display: 'flex',
   flexDirection: 'column',
   pl: 1.5, // undo the handle's inline margin
@@ -288,9 +290,9 @@ function CMSortableBlock(props: { id: string, isMobile: boolean, deleteConfirm: 
   );
 
   return (
-    <Box ref={dragContainerSetRef} style={dragContainerStyle} sx={isMobile ? _blockMobileSx : _blockSx}>
-      <Box sx={_blockGutterSx}>{dragHandle}{isMobile && deleteButton}</Box>
-      <Box>{props.children}</Box>
+    <Box ref={dragContainerSetRef} className='agi-blocks-bleed' style={dragContainerStyle} sx={isMobile ? _blockMobileSx : _blockSx}>
+      <Box sx={_blockHandlerSx}>{dragHandle}{isMobile && deleteButton}</Box>
+      <Box sx={blocksGutterSx}>{props.children}</Box>
       {!isMobile && <Box>{deleteButton}</Box>}
     </Box>
   );
@@ -365,6 +367,7 @@ export function CMRenderTreeNodes(props: {
 
   onFragmentAddText?: () => void,
   onFragmentDelete?: FragmentDeleteHandler,
+  onFragmentInsertAfter?: FragmentReplaceHandler, // adds a fragment after the named one (an upscaled image after its source)
   onFragmentReplace?: FragmentReplaceHandler,
   onFragmentsReorder?: FragmentsReorderHandler,
   onMessageDelete?: () => void,
@@ -439,6 +442,7 @@ export function CMRenderTreeNodes(props: {
                   fragmentId={node.fragment.fId}
                   contentScaling={props.contentScaling}
                   onFragmentDelete={props.onFragmentDelete}
+                  onFragmentInsertAfter={props.onFragmentInsertAfter}
                   onFragmentReplace={props.onFragmentReplace}
                 />
               );
@@ -483,6 +487,7 @@ export function CMRenderTreeNodes(props: {
             contentScaling={props.contentScaling}
             messageRole={props.messageRole}
             onFragmentDelete={props.onFragmentDelete}
+            onFragmentInsertAfter={props.onFragmentInsertAfter}
           />
         );
 
@@ -591,17 +596,19 @@ export function CMRenderTreeNodes(props: {
       case 'placeholder': {
         const { part } = node.fragment;
         return (
-          <BlockPartPlaceholder
-            key={node.key}
-            fragmentId={node.fragment.fId}
-            placeholderPart={part}
-            contentScaling={props.contentScaling}
-            messagePendingIncomplete={!!props.messagePendingIncomplete}
-            showAsDataStreamViz={showDataStreamViz}
-            zenMode={zenMode}
-            showNotices={!zenMode && (!noticesYieldToError || part.pNoticeKind !== 'input-transform')}
-            onFragmentDelete={props.messagePendingIncomplete ? undefined : props.onFragmentDelete}
-          />
+          <React.Fragment key={node.key}>
+            <RenderMarkdownPrimer />
+            <BlockPartPlaceholder
+              fragmentId={node.fragment.fId}
+              placeholderPart={part}
+              contentScaling={props.contentScaling}
+              messagePendingIncomplete={!!props.messagePendingIncomplete}
+              showAsDataStreamViz={showDataStreamViz}
+              zenMode={zenMode}
+              showNotices={!zenMode && (!noticesYieldToError || part.pNoticeKind !== 'input-transform')}
+              onFragmentDelete={props.messagePendingIncomplete ? undefined : props.onFragmentDelete}
+            />
+          </React.Fragment>
         );
       }
 
@@ -644,6 +651,7 @@ export function CMRenderTreeNodes(props: {
             fragmentId={node.fragment.fId}
             contentScaling={props.contentScaling}
             onFragmentDelete={props.onFragmentDelete}
+            onFragmentInsertAfter={props.onFragmentInsertAfter}
             onFragmentReplace={props.onFragmentReplace}
           />
         );
@@ -709,6 +717,7 @@ export function CMRenderTreeNodes(props: {
             inputLabel={editLabel}
             fragmentId={fragment.fId}
             contentScaling={props.contentScaling}
+            editorLanguage={props.disableMarkdownText ? 'plain' : 'markdown'}
             enableRestart={enableRestartFromEdit}
             placeholder={props.editedFragmentIds?.has(fragment.fId) && !editText ? 'New text' : undefined}
             focusSeq={props.editFocus?.fragmentId === fragment.fId ? props.editFocus.seq : undefined}
@@ -795,7 +804,7 @@ export function CMRenderTreeNodes(props: {
     {body.some(node => node.kind === 'hosted-resource') ? <HostedLinksProvider>{sortableBody}</HostedLinksProvider> : sortableBody}
 
     {/* the add bar, aligned with the blocks' content column */}
-    {editBar && (!canReorderBlocks ? <Box sx={_editBarSx}>{editBar}</Box> : props.isMobile ? <Box sx={_editBarGutteredMobileSx}><Box />{editBar}</Box> : <Box sx={_editBarGutteredSx}><Box />{editBar}<Box /></Box>)}
+    {editBar && (!canReorderBlocks ? <Box sx={_editBarSx}>{editBar}</Box> : props.isMobile ? <Box className='agi-blocks-bleed' sx={_editBarGutteredMobileSx}><Box />{editBar}</Box> : <Box className='agi-blocks-bleed' sx={_editBarGutteredSx}><Box />{editBar}<Box /></Box>)}
 
   </>;
 }

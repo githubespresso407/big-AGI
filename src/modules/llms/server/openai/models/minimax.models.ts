@@ -8,9 +8,14 @@ import { llmDevCheckModels_DEV, llmsDefineModels, llmsLabelUncurated } from '../
 export type LlmsMiniMaxModelId = typeof _knownMiniMaxModels[number]['id'];
 
 
-// [MiniMax] URL/host heuristic for OpenAI-compatible detection
+// [MiniMax] URL/host heuristic for OpenAI-compatible detection: international (minimax.io) and mainland hosts
 export function minimaxHeuristic(urlOrHost: string | undefined): boolean {
-  return !!urlOrHost && urlOrHost.includes('minimax.io');
+  return !!urlOrHost && (urlOrHost.includes('minimax.io') || minimaxIsMainland(urlOrHost));
+}
+
+/** Mainland China API hosts: api.minimax.cn and api.minimaxi.com. They bill in CNY, so the curated USD prices do not apply. */
+export function minimaxIsMainland(urlOrHost: string | undefined): boolean {
+  return !!urlOrHost && (urlOrHost.includes('minimax.cn') || urlOrHost.includes('minimaxi.com'));
 }
 
 
@@ -21,11 +26,24 @@ export function minimaxHeuristic(urlOrHost: string | undefined): boolean {
  * - Pricing: https://platform.minimax.io/docs/pricing/overview.md
  * - Text generation: https://platform.minimax.io/docs/guides/text-generation.md
  * - OpenAI-compatible reference (model enum, max_completion_tokens caps, thinking/service_tier): https://platform.minimax.io/docs/api-reference/text-chat-openai.md
- * - Updated: 2026-11-17
+ * - Updated: 2026-12-04
  */
 type _MiniMaxModelDef = ModelDescriptionSchema & { pubDate: string };
 
 const _knownMiniMaxModels = llmsDefineModels<_MiniMaxModelDef>()([
+
+  {
+    id: 'MiniMax-M4',
+    label: 'MiniMax M4',
+    pubDate: '20261203',
+    description: 'Flagship multimodal MoE (2.74T total, 66B active) for long-horizon coding, tool use and reasoning. 1M context, image and video input, tunable thinking depth.',
+    contextWindow: 1000000,
+    maxCompletionTokens: 262144, // vendor ceiling; recommends 131072
+    interfaces: [LLM_IF_OAI_Chat, LLM_IF_OAI_Fn, LLM_IF_OAI_Reasoning, LLM_IF_OAI_Vision],
+    // Always thinks; omitting reasoning_effort defaults to 'max'.
+    parameterSpecs: [{ paramId: 'llmVndOaiEffort', enumValues: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+    chatPrice: { input: 0.80, output: 3.10, cache: { read: 0.05 } },
+  },
 
   // M3.1 Flash - efficient open-weight, natively multimodal, 1M context (2026-10-19). The retired 'MiniMax-M3.1-Flash-Preview' name is served as this model
   {
@@ -176,7 +194,7 @@ const _minimaxUnlistedIds: string[] = ['MiniMax-M1'] satisfies LlmsMiniMaxModelI
  * NVIDIA NIM convention): the app shows it at once, and the registry sync records and announces it without publishing it.
  * An empty list (the dispatch tolerates a failed or refused /v1/models) yields exactly the curated table.
  */
-export function minimaxModelsToModelDescriptions(maybeModels: { id?: unknown }[]): ModelDescriptionSchema[] {
+export function minimaxModelsToModelDescriptions(maybeModels: { id?: unknown }[], mainland: boolean): ModelDescriptionSchema[] {
   const apiIds = maybeModels.map(m => m.id).filter((id): id is string => typeof id === 'string');
   const knownIds = new Set<string>(_knownMiniMaxModels.map(m => m.id));
 
@@ -194,6 +212,9 @@ export function minimaxModelsToModelDescriptions(maybeModels: { id?: unknown }[]
       interfaces: [LLM_IF_OAI_Chat],
     }));
 
+  // mainland: no price rather than a converted one, which would drift with the exchange rate
+  const curated = mainland ? _knownMiniMaxModels.map(({ chatPrice, ...model }) => model) : _knownMiniMaxModels;
+
   // table order is the display order; 0-day arrivals sort last
-  return [..._knownMiniMaxModels, ...arrivals];
+  return [...curated, ...arrivals];
 }

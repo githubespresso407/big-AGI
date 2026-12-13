@@ -88,6 +88,10 @@ Local-first, all Zustand in memory. Global stores `persist` to localStorage (dis
 - Before a change in the upper tiers: list the options, pick the one later work extends rather than changes (new field, variant, module; never reinterpret an existing one), state choice and alternatives in the reply, keep going
 - Precedent is not proof here: the code is mixed quality, so model on its well-made parts, not the nearest convention
 
+#### Large features planning
+- When scoring options and choices, include ROI for the user, risk of the change, cost of maintenance, review time (lower is better), consistency with best practices in the codebase, and present in a table
+- Rank and sequence architecture and options to minimize risk and review time, and try different branches and go by exclusion sometimes to find the best path 
+
 #### UI & Icons
 - Prefer `@mui/icons-material` icons already imported elsewhere in the app over new ones (keeps the bundle lean); new icons only for genuinely novel functionality
 
@@ -106,7 +110,7 @@ Local-first, all Zustand in memory. Global stores `persist` to localStorage (dis
 ## Common Development Tasks
 
 ### Testing & Quality
-- `npm test` runs `src/**/*.test.ts`. A test earns its place by driving the real code through a hard edge case, not by restating the implementation
+- `npm test` runs `src/**/*.test.ts`. A test earns its place by driving the real code through a hard edge case, not by restating the implementation, please omit tautological tests
 - `tools/jobs/` holds the work that runs against the live world, started by a schedule, a webhook or by hand, and never by `npm test`: one folder per job (`llm-registry-sync`, `llm-listing-checker`, `csf-cors-checker`), run with `sh tools/jobs/jobs.sh <job>` (rules in that script)
 - Browser floor: lint flags syntax and Web APIs below the engines we support; follow the rule messages, and never lower `browserslist` to silence them (SWC won't polyfill prototype methods)
 - Production builds minify with SWC, which miscompiles some code shapes; `tools/eslint/swc-miscompile.mjs` bans the known ones
@@ -117,8 +121,8 @@ Local-first, all Zustand in memory. Global stores `persist` to localStorage (dis
 
 ## Server Architecture
 
-Two tRPC routers, split by runtime: **Edge** (`/src/server/trpc/trpc.router-edge.ts`) for AI: AIX streaming, per-vendor LLM routers, Speex TTS, external services; **Cloud** (`/src/server/trpc/trpc.router-cloud.ts`) for Node-only data ops. One mount per vendor/service, so the router files are the list.
-AIX, LLM and Speex also support **client-side fetch (CSF)**: the same code is rebundled with stubs and included client-side, so the browser can call the vendor directly where CORS allows, cutting latency and network barriers.
+Two tRPC routers, split by runtime: **Edge** (`/src/server/trpc/trpc.router-edge.ts`) for AI: AIX streaming, per-vendor LLM routers, Speex TTS, T2I image generation, external services; **Cloud** (`/src/server/trpc/trpc.router-cloud.ts`) for Node-only data ops. One mount per vendor/service, so the router files are the list.
+AIX, LLM, Speex and T2I also support **client-side fetch (CSF)**: the same code is rebundled with stubs and included client-side, so the browser can call the vendor directly where CORS allows, cutting latency and network barriers. ASRx transcription is client-side only.
 
 @kb/KB.md
 

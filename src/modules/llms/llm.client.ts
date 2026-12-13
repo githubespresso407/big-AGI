@@ -1,10 +1,10 @@
 import { hasGoogleAnalytics, sendGAEvent } from '~/common/components/3rdparty/GoogleAnalytics';
 
 import type { DModelsService, DModelsServiceId } from '~/common/stores/llms/llms.service.types';
-import { DLLM, DLLMId, DModelInterfaceV1, LLM_IF_HOTFIX_NoTemperature, LLM_IF_OAI_Chat, LLM_IF_OAI_Fn } from '~/common/stores/llms/llms.types';
+import { DLLM, DLLMId, DModelInterfaceV1, LLM_IF_NoTemperature, LLM_IF_OAI_Chat, LLM_IF_OAI_Fn } from '~/common/stores/llms/llms.types';
 import { DModelsChangelogVia, llmsChangelogErrorText } from '~/common/stores/llms/llms.changelog';
 import { abortSignalReason } from '~/common/util/abortUtils';
-import { applyModelParameterSpecsInitialValues, DModelParameterSpecAny, LLMImplicitParametersRuntimeFallback } from '~/common/stores/llms/llms.parameters';
+import { applyModelParameterSpecsInitialValues, DModelParameterSpecAny } from '~/common/stores/llms/llms.parameters';
 import { isLLMChatPricingFree } from '~/common/stores/llms/llms.pricing';
 import { llmsStoreActions } from '~/common/stores/llms/store-llms';
 
@@ -24,6 +24,7 @@ export const LLMS_VARIANT_SEPARATOR = '::' as const;
 // Cap for the *initial* llmResponseTokens default to avoid runaway defaults on huge-context models.
 // The model's maxOutputTokens is unchanged (vendor-reported cap remains true); users can still raise
 // llmResponseTokens via the slider up to maxOutputTokens. On reset, this capped initial is used.
+// A listing can declare a lower cap for its models (initialResponseTokensCap).
 const _INITIAL_RESPONSE_TOKENS_CAP = 128_000;
 
 
@@ -136,7 +137,9 @@ function _createDLLMFromModelDescription(d: ModelDescriptionSchema, service: DMo
 
   // initial (user overridable) response tokens setting: equal to the max, if the max is given, or to 1/8th of the context window (when max is set to 1/2 of context); clamped to cap
   const llmResponseTokens = !maxOutputTokens ? null
-    : Math.min(d.maxCompletionTokens ?? Math.round(maxOutputTokens / 4), _INITIAL_RESPONSE_TOKENS_CAP);
+    : Math.min(d.maxCompletionTokens ?? Math.round(maxOutputTokens / 4), _INITIAL_RESPONSE_TOKENS_CAP, d.initialResponseTokensCap ?? Infinity);
+
+  const interfaces = d.interfaces?.length ? d.interfaces as DModelInterfaceV1[] : _fallbackInterfaces;
 
 
   // DLLM is a fundamental type in our application
@@ -156,7 +159,7 @@ function _createDLLMFromModelDescription(d: ModelDescriptionSchema, service: DMo
     // hard properties
     contextTokens,
     maxOutputTokens,
-    interfaces: d.interfaces?.length ? d.interfaces as DModelInterfaceV1[] : _fallbackInterfaces,
+    interfaces,
     benchmark: d.benchmark,
     // pricing?: ..., // set below, since it needs some adaptation
 
@@ -167,10 +170,10 @@ function _createDLLMFromModelDescription(d: ModelDescriptionSchema, service: DMo
     initialParameters: {
       llmRef: d.id, // CONST - this is the vendor model id
       llmResponseTokens: llmResponseTokens, // number | null
-      llmTemperature: // number | null
-        d.interfaces.includes(LLM_IF_HOTFIX_NoTemperature) ? null
-          : d.initialTemperature !== undefined ? d.initialTemperature
-            : LLMImplicitParametersRuntimeFallback.llmTemperature,
+      ...(interfaces.includes(LLM_IF_NoTemperature) && {
+        // `llmTemperature: null` used only as a flag on the models that take none - synonym of having the NoTemperature interface
+        llmTemperature: null,
+      }),
     },
 
     // references
